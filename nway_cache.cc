@@ -40,6 +40,12 @@ fully_assoc_cache::fully_assoc_cache(size_t nways) :
   f(nways),  
 
   ht_sz(nways*8){
+
+  if( (ht_sz-1) & ht_sz ) {
+    /* not a power of 2 -> round up to a power of 2 */
+    ht_sz = 1UL << (__builtin_clz(ht_sz)+1);
+  }
+  
   p = new cache_entry_t[cap];
   ht = new cache_entry_t*[ht_sz];
   memset(ht, 0, sizeof(cache_entry_t*)*ht_sz);
@@ -49,6 +55,7 @@ fully_assoc_cache::fully_assoc_cache(size_t nways) :
 
 fully_assoc_cache::~fully_assoc_cache() {
   delete [] ht;
+  delete [] p;
 }
 
 static inline uint64_t hash(uint64_t h) {
@@ -86,9 +93,6 @@ bool fully_assoc_cache::access(addr_t ea, uint64_t icnt, uint64_t pc, bool wr) {
     idx = (idx + 1) & (ht_sz-1);
     
     ++n_searched;
-    if(n_searched >= 64) {
-      defrag();
-    }
   }
   
   /* if h == nullptr, not found */
@@ -144,6 +148,9 @@ bool fully_assoc_cache::access(addr_t ea, uint64_t icnt, uint64_t pc, bool wr) {
     ht[idx]->htidx = idx;
   }
   ++step;
+  if(n_searched >= 64) {
+    defrag();
+  }  
   return was_hit;
 }
 
