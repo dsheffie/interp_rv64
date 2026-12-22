@@ -70,6 +70,7 @@ std::map<std::string, uint64_t> globals::symtab;
 char **globals::sysArgv = nullptr;
 int globals::sysArgc = 0;
 bool globals::silent = true;
+bool globals::console_icount = false;
 bool globals::fullsim = true;
 bool globals::fdt_uart = false;
 bool globals::interactive = false;
@@ -176,6 +177,7 @@ int main(int argc, char *argv[]) {
       ("fullsim", po::value<bool>(&globals::fullsim)->default_value(true), "full ssystem simulation")
       ("checkpoints", po::value<bool>(&take_checkpoints)->default_value(false), "take checkpoints at dump icnt internal")
       ("silent,s", po::value<bool>(&globals::silent)->default_value(true), "no interpret messages")
+      ("console-icount", po::bool_switch(&globals::console_icount), "also write each console line to stderr with the icnt, user icnt and user nops it ended at")
       ("load_dump", po::value<bool>(&load_dump)->default_value(false), "load a dump")
       ("log,l", po::value<bool>(&globals::log)->default_value(false), "log instructions")
       ("raw,r", po::value<bool>(&raw)->default_value(false), "load raw binary")
@@ -185,8 +187,8 @@ int main(int argc, char *argv[]) {
       ("ram_size", po::value<uint64_t>(&globals::fdt_ram_size)->default_value(1UL<<30), "fdt ram size")
       ("phys_start", po::value<uint64_t>(&globals::ram_phys_start)->default_value(1UL<<21), "start address for physical memory")
       ("interactive", po::value<bool>(&globals::interactive)->default_value(false), "interactive shell")
-      ("lg2_icache_lines", po::value<int>(&lg2_icache_lines)->default_value(0), "number of icache lines")
-      ("lg2_dcache_lines", po::value<int>(&lg2_dcache_lines)->default_value(0), "number of dcache lines")
+      ("lg2_icache_lines", po::value<int>(&lg2_icache_lines)->default_value(-1), "number of icache lines")
+      ("lg2_dcache_lines", po::value<int>(&lg2_dcache_lines)->default_value(-1), "number of dcache lines")
       ("dtlb_entries", po::value<int>(&dtlb_entries)->default_value(0), "number of dtlb entries")
       ("icache_ways", po::value<int>(&icache_ways)->default_value(1), "number of icache ways")
       ("dcache_ways", po::value<int>(&dcache_ways)->default_value(1), "number of dcache ways")
@@ -227,10 +229,10 @@ int main(int argc, char *argv[]) {
   if(use_store_to_load_tracker) {
     s->dcache = new store_to_load_tracker();
   }
-  else if(lg2_dcache_lines != 0) {
+  else if(lg2_dcache_lines != -1) {
     s->dcache = make_cache(dcache_ways, lg2_dcache_lines);
   }
-  if(lg2_icache_lines != 0) {
+  if(lg2_icache_lines != -1) {
     s->icache = make_cache(icache_ways, lg2_icache_lines);
   }
 
@@ -434,10 +436,11 @@ int main(int argc, char *argv[]) {
     delete [] globals::sysArgv;
   }
   if(s->dcache) {
-    double mpki = s->dcache->get_accesses() -
-      s->dcache->get_hits();
-    mpki *= (1000.0 / (s->icnt - init_icnt));
+    uint64_t misses = s->dcache->get_accesses() - s->dcache->get_hits();
+    double mpki = static_cast<double>(misses) * (1000.0 / (s->icnt - init_icnt));
     std::cout << "dcache: " << s->dcache->get_size() << " bytes, "
+	      << s->icnt << " insns, "
+	      << misses << " misses, "
 	      << s->dcache->get_hits() << " hits, "
 	      << s->dcache->get_accesses() << " total, "
 	      << mpki

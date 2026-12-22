@@ -45,6 +45,7 @@ namespace globals {
   extern int sysArgc;
   extern char **sysArgv;
   extern bool silent;
+  extern bool console_icount;
   extern bool log;
   extern bool fullsim;
   extern bool interactive;

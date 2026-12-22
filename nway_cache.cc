@@ -32,6 +32,140 @@
 #include <ostream>
 #include <fstream>
 
+
+fully_assoc_cache::fully_assoc_cache(size_t nways) :
+  cache(nways, 0),
+  step(0),
+  cap(nways),
+  f(nways),  
+
+  ht_sz(nways*8){
+  p = new cache_entry_t[cap];
+  ht = new cache_entry_t*[ht_sz];
+  memset(ht, 0, sizeof(cache_entry_t*)*ht_sz);
+  memset(p, 0, sizeof(cache_entry_t)*cap);
+
+}
+
+fully_assoc_cache::~fully_assoc_cache() {
+  delete [] ht;
+}
+
+static inline uint64_t hash(uint64_t h) {
+    h ^= h >> 33;
+    h *= 0xff51afd7ed558ccdULL;
+    h ^= h >> 33;
+    h *= 0xc4ceb9fe1a85ec53ULL;
+    h ^= h >> 33;
+    return h;
+}
+
+
+bool fully_assoc_cache::access(addr_t ea, uint64_t icnt, uint64_t pc, bool wr) {
+  /* step one, look up address in hash table */
+  ea = (ea >> CL_LEN) << CL_LEN;
+  //printf("ea %lx\n", ea);
+  
+  uint64_t idx = hash(ea >> CL_LEN) & (ht_sz-1);
+  cache_entry_t *TOMBSTONE = reinterpret_cast<cache_entry_t*>(~0UL);
+  bool was_hit = false;
+  cache_entry_t *h = nullptr;
+  size_t n_searched = 0;
+  accesses++;
+
+  
+  while(true) {
+    if(ht[idx]==nullptr) {
+      break;
+    }
+    
+    if((ht[idx] != TOMBSTONE) and (ht[idx]->addr == ea)) {
+      h = ht[idx];
+      break;
+    }
+    idx = (idx + 1) & (ht_sz-1);
+    
+    ++n_searched;
+    if(n_searched >= 64) {
+      defrag();
+    }
+  }
+  
+  /* if h == nullptr, not found */
+  if(h) {
+    hits++;
+    was_hit = true;
+    auto it = age_m.find(h->last_ref_time);
+    assert(it != age_m.end());
+    age_m.erase(it);
+    h->last_ref_time = step;
+    age_m[step] = h;
+  }
+  else {
+    /* all entries used */
+    if(cap == 0) {
+      /* find oldest value in map */
+      auto it = age_m.begin();
+      h = it->second;
+      age_m.erase(it);      
+      ht[h->htidx] = TOMBSTONE;
+      h->addr = ea;
+      h->last_ref_time = step;
+      age_m[step] = h;            
+    }
+    else {
+      h = &p[--cap];
+      h->addr = ea;
+      h->last_ref_time = step;
+      age_m[step] = h;      
+    }
+    
+    /* insert into hash table */
+    uint64_t sidx = hash(ea >> CL_LEN) & (ht_sz-1);
+    idx = sidx;
+    //printf("%lu : start search at %lu\n", icnt, sidx);
+    ssize_t first_tomb = -1;
+    while(true) {
+      if(ht[idx] == nullptr) {
+	/* found a free slot */
+	break;
+      }
+      if(first_tomb == -1 and ht[idx] == TOMBSTONE) {
+	//printf("%lu : tomb at entry %lu\n", icnt, idx);          	
+	first_tomb = idx;
+      }
+      idx = (idx + 1) & (ht_sz-1);      
+    }
+    //printf("idx = %lu, htsize = %lu\n", idx, ht_sz);
+    if(first_tomb != -1) {
+      idx = first_tomb;
+    }
+    ht[idx] = h;
+    ht[idx]->htidx = idx;
+  }
+  ++step;
+  return was_hit;
+}
+
+void fully_assoc_cache::defrag() {
+  for(uint64_t i = 0; i < ht_sz; i++) {
+    ht[i] = nullptr;
+  }
+  
+  for(auto p : age_m) {
+    uint64_t idx = hash(p.second->addr >> CL_LEN) & (ht_sz-1);
+    while(1) {
+      if(ht[idx] == nullptr) {
+	/* found a free slot */
+	ht[idx] = p.second;
+	ht[idx]->htidx = idx;
+	break;
+      }
+      idx = (idx + 1) & (ht_sz-1);          
+    }
+  }
+}
+
 direct_mapped_cache::direct_mapped_cache(size_t lg2_lines) :
   cache(1, lg2_lines)  {
   tags = new addr_t[(1UL<<lg2_lines)];
@@ -42,7 +176,7 @@ direct_mapped_cache::~direct_mapped_cache() {
   delete [] tags;
 }
 
-void direct_mapped_cache::access(addr_t ea, uint64_t icnt, uint64_t pc, bool wr) {
+bool direct_mapped_cache::access(addr_t ea, uint64_t icnt, uint64_t pc, bool wr) {
   ea &= MASK;
   size_t idx = (ea >> CL_LEN) & ((1U<<lg2_lines)-1);
   accesses++;
@@ -50,7 +184,9 @@ void direct_mapped_cache::access(addr_t ea, uint64_t icnt, uint64_t pc, bool wr)
   
   if(tags[idx] == ea) {
     hits++;
+    return true;
   }
+  return false;
 }
 
 store_to_load_tracker::store_to_load_tracker() : cache(1, 1) {}
@@ -63,7 +199,7 @@ store_to_load_tracker::~store_to_load_tracker() {
   }
 }
 
-void store_to_load_tracker::access(addr_t ea, uint64_t icnt, uint64_t pc, bool wr) {
+bool store_to_load_tracker::access(addr_t ea, uint64_t icnt, uint64_t pc, bool wr) {
   ea &= MASK;
   
   if(wr) {
@@ -77,6 +213,7 @@ void store_to_load_tracker::access(addr_t ea, uint64_t icnt, uint64_t pc, bool w
       //std::cout << "last write to " << std::hex <<ea << std::dec << " was " << (icnt-p.first) << " instructions ago\n";
     }
   }
+  return false;
 }
 
 tlb::tlb(size_t entries) : entries(entries), hits(0), accesses(0) {}
@@ -115,7 +252,7 @@ nway_cache::nway_cache(size_t nways, size_t lg2_lines) :
     }
 }
 
-void nway_cache::access(addr_t ea,  uint64_t icnt, uint64_t pc, bool wr) {
+bool nway_cache::access(addr_t ea,  uint64_t icnt, uint64_t pc, bool wr) {
   ea &= MASK;
   size_t idx = (ea >> CL_LEN) & ((1U<<lg2_lines)-1);
   accesses++;
@@ -127,7 +264,9 @@ void nway_cache::access(addr_t ea,  uint64_t icnt, uint64_t pc, bool wr) {
   if(h) {
     hits++;
     if(mru) hit_mru++;
+    return true;
   }
+  return false;
 }
 
 

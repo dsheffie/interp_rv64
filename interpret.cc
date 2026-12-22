@@ -697,6 +697,9 @@ static void write_csr(int csr_id, state_t *s, int64_t v, bool &undef) {
       cons_buf[curr_pos++] = c;
       curr_pos &= 255;
       if(c == '\n' or c == 0) {
+	if(globals::console_icount) {
+	  fprintf(stderr, "[console icnt %lu uicnt %lu unop %lu] %s", s->icnt, s->uicnt, s->unop, cons_buf);
+	}
 	int m = strncmp("fpga_done", cons_buf, 9);
 	if(m == 0) {
 	  s->brk = 1;
@@ -811,7 +814,8 @@ void execRiscv_(state_t *s) {
     exit(-1);
   }
 
-  if(s->priv == priv_user) {
+  const bool user_insn = (s->priv == priv_user);
+  if(user_insn) {
     entered_user = true;
   }
 
@@ -2531,6 +2535,12 @@ void execRiscv_(state_t *s) {
 
  instruction_complete:
   s->icnt++;
+  if(user_insn) {
+    s->uicnt++;
+    if(inst == 0x00000013) {
+      s->unop++;
+    }
+  }
   return;
   
  handle_exception: {

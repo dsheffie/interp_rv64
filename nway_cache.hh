@@ -87,7 +87,7 @@ public:
   virtual ~cache() {
     delete [] access_distribution;
   }
-  virtual void access(addr_t ea,  uint64_t icnt, uint64_t pc, bool wr=false) = 0;
+  virtual bool access(addr_t ea,  uint64_t icnt, uint64_t pc, bool wr=false) = 0;
 };
 
 class direct_mapped_cache : public cache {
@@ -99,20 +99,7 @@ public:
   uint64_t get_mru_hits() const override {
     return hits;
   }
-  void access(addr_t ea, uint64_t icnt, uint64_t pc, bool wr=false) override ;
-};
-
-class store_to_load_tracker : public cache {
-private:
-  std::map<uint64_t, std::pair<uint64_t, uint64_t> > last_write_map;
-  std::map<uint64_t, uint64_t> histo;
-public:
-  store_to_load_tracker(); 
-  ~store_to_load_tracker();
-  uint64_t get_mru_hits() const override {
-    return 0;
-  }
-  void access(addr_t ea, uint64_t icnt, uint64_t pc, bool wr=false) override ;
+  bool access(addr_t ea, uint64_t icnt, uint64_t pc, bool wr=false) override ;
 };
 
 struct way {
@@ -131,6 +118,61 @@ struct way {
     delete [] entries;
   }
 };
+
+
+class nway_cache : public cache{
+private:
+ 
+  uint64_t hit_mru;
+  way **ways;
+  
+public:
+  nway_cache(size_t nways, size_t lg2_lines);
+  ~nway_cache() {
+    delete [] ways;
+  }
+  uint64_t get_mru_hits() const override {
+    return hit_mru;
+  }  
+  bool access(addr_t ea,  uint64_t icnt, uint64_t pc, bool wr=false) override;
+};
+
+class fully_assoc_cache : public cache {
+private:
+  
+  struct cache_entry_t {
+    uint64_t addr;
+    uint64_t last_ref_time;
+    uint64_t htidx;
+  };
+  size_t step, cap, ht_sz, f;
+  cache_entry_t **ht, *p;
+  std::map<uint64_t, cache_entry_t*> age_m;
+  void defrag();
+public:
+  fully_assoc_cache(size_t nways); 
+  ~fully_assoc_cache();
+  uint64_t get_mru_hits() const override {
+    return hits;
+  }
+  bool access(addr_t ea, uint64_t icnt, uint64_t pc, bool wr=false) override ;
+};
+
+
+
+class store_to_load_tracker : public cache {
+private:
+  std::map<uint64_t, std::pair<uint64_t, uint64_t> > last_write_map;
+  std::map<uint64_t, uint64_t> histo;
+public:
+  store_to_load_tracker(); 
+  ~store_to_load_tracker();
+  uint64_t get_mru_hits() const override {
+    return 0;
+  }
+  bool access(addr_t ea, uint64_t icnt, uint64_t pc, bool wr=false) override ;
+};
+
 
 class tlb {
   std::list<std::pair<uint64_t, uint64_t>> lru;
@@ -151,27 +193,14 @@ public:
   void add(uint64_t page, uint64_t mask);
 };
 
-class nway_cache : public cache{
-private:
- 
-  uint64_t hit_mru;
-  way **ways;
-  
-public:
-  nway_cache(size_t nways, size_t lg2_lines);
-  ~nway_cache() {
-    delete [] ways;
-  }
-  uint64_t get_mru_hits() const override {
-    return hit_mru;
-  }  
-  void access(addr_t ea,  uint64_t icnt, uint64_t pc, bool wr=false) override;
-};
 
 static inline cache* make_cache(int n_ways, int lg2_lines) {
   if(n_ways == 1) {
     return new direct_mapped_cache(lg2_lines);
-  } 
+  }
+  else if(lg2_lines == 0) {
+    return new fully_assoc_cache(n_ways);
+  }
   return new nway_cache(n_ways, lg2_lines);
 }
 

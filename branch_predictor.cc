@@ -181,7 +181,7 @@ bool tage::predict(uint64_t addr, uint64_t & idx) {
   //uint64_t addr_hash = pc_hash(addr);
 
   tp.clear();
-  idx = (addr >> 2) & ((1UL << lg_pht_entries) - 1);;
+  idx = (addr >> 2) & ((1UL << lg_pht_entries) - 1);
   /* compute hash for each component */
   for(size_t h = 0; h < tage::n_tables; h++) {
     uint64_t hash = bhr->hash(tage::table_lengths[h], addr>>2);

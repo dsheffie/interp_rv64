@@ -106,6 +106,10 @@ struct state_t{
   uint64_t llsc_addr;
   uint64_t maxicnt;
   uint64_t icnt;
+  /* user-mode retired instructions and canonical nops (addi x0,x0,0) among
+   * them: --console-icount stamps them on each console line (bakeoff) */
+  uint64_t uicnt;
+  uint64_t unop;
   uint64_t bbsz;
   uint64_t ipgszcnt[5];
   uint64_t dpgszcnt[5];
